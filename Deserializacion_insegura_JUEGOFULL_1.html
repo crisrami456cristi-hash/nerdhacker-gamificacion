@@ -1,0 +1,1232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>P4IM Hacking Sim: Insecure Deserialization</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Roboto+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        /* --- Base Styles & Cyberpunk Theme --- */
+        :root {
+            --bg-color: #0A0F1E;
+            --primary-neon: #00FFFF;
+            --secondary-neon: #FF00FF;
+            --accent-neon: #39FF14;
+            --text-color: #E0E0E0;
+            --border-color: #3A4A7D;
+            --font-title: 'Orbitron', sans-serif;
+            --font-body: 'Roboto Mono', monospace;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        html {
+            font-size: 16px;
+        }
+
+        body {
+            font-family: var(--font-body);
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            overflow: hidden;
+            width: 100vw;
+            height: 100vh;
+            background-image:
+                linear-gradient(rgba(10, 15, 30, 0.95), rgba(10, 15, 30, 0.95)),
+                radial-gradient(ellipse at center, rgba(10, 15, 30, 0) 0%, var(--bg-color) 100%),
+                linear-gradient(to bottom, rgba(0,0,0,0) 0%, var(--bg-color) 70%),
+                repeating-linear-gradient(0deg, transparent, transparent 1px, rgba(58, 74, 125, 0.1) 2px, rgba(58, 74, 125, 0.1) 3px);
+        }
+
+        #app-container {
+            width: 100%;
+            height: 100%;
+            border: 2px solid var(--border-color);
+            box-shadow: 0 0 15px var(--primary-neon), 0 0 25px var(--primary-neon) inset;
+            display: flex;
+            background: var(--bg-color);
+            position: relative;
+        }
+        
+        #app-container::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-image: linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px);
+            background-size: 1px 2px;
+            pointer-events: none;
+            animation: scanlines 10s linear infinite;
+        }
+
+        @keyframes scanlines {
+            from { background-position: 0 0; }
+            to { background-position: 0 -100px; }
+        }
+
+        /* --- Sidebar (Left Panel) --- */
+        #sidebar {
+            width: 40%;
+            min-width: 380px;
+            max-width: 550px;
+            padding: 25px;
+            border-right: 2px solid var(--border-color);
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+            position: relative;
+            background: rgba(10, 15, 30, 0.5);
+            flex-shrink: 0;
+        }
+
+        #sidebar::-webkit-scrollbar { width: 8px; }
+        #sidebar::-webkit-scrollbar-track { background: transparent; }
+        #sidebar::-webkit-scrollbar-thumb { background: var(--primary-neon); border-radius: 4px; }
+        
+        .sidebar-title {
+            font-family: var(--font-title);
+            color: var(--primary-neon);
+            text-shadow: 0 0 5px var(--primary-neon);
+            margin-bottom: 20px;
+            font-size: clamp(1.2rem, 2.5vw, 1.5rem);
+            text-transform: uppercase;
+        }
+
+        #progress-indicator {
+            font-size: 0.9rem;
+            margin-bottom: 15px;
+            color: var(--accent-neon);
+        }
+
+        #step-title {
+            font-family: var(--font-title);
+            font-size: clamp(1rem, 2vw, 1.2rem);
+            color: var(--text-color);
+            margin-bottom: 15px;
+        }
+
+        #step-instructions {
+            font-size: 0.95rem;
+            line-height: 1.6;
+            flex-grow: 1;
+        }
+        
+        #step-instructions p { margin-bottom: 1em; }
+        #step-instructions code {
+            background-color: rgba(0, 255, 255, 0.1);
+            color: var(--primary-neon);
+            padding: 2px 5px;
+            border-radius: 3px;
+            font-weight: bold;
+        }
+
+        #payload-builder { margin-top: 15px; }
+        .payload-field { margin-bottom: 10px; }
+        .payload-field label { display: block; margin-bottom: 5px; color: var(--primary-neon); }
+        .payload-field input {
+            width: 100%;
+            background: rgba(0,0,0,0.3);
+            border: 1px solid var(--border-color);
+            color: var(--text-color);
+            padding: 8px;
+            border-radius: 4px;
+            font-family: var(--font-body);
+        }
+        #generated-payload {
+            margin-top: 15px;
+            padding: 10px;
+            background: rgba(0,0,0,0.5);
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            word-wrap: break-word;
+            font-size: 0.85rem;
+            min-height: 50px;
+        }
+        #generated-payload.final { color: var(--accent-neon); }
+
+        #sidebar-footer {
+            margin-top: auto;
+            padding-top: 20px;
+        }
+
+        #next-step-btn {
+            background-color: transparent;
+            border: 2px solid var(--secondary-neon);
+            color: var(--secondary-neon);
+            padding: 12px 20px;
+            font-family: var(--font-title);
+            font-size: 1rem;
+            text-transform: uppercase;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            text-shadow: 0 0 5px var(--secondary-neon);
+            box-shadow: 0 0 10px var(--secondary-neon) inset;
+            align-self: flex-start;
+            width: 100%;
+        }
+        #next-step-btn:hover:not(:disabled) {
+            background-color: var(--secondary-neon);
+            color: var(--bg-color);
+            box-shadow: 0 0 20px var(--secondary-neon);
+        }
+        #next-step-btn:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+            box-shadow: none;
+        }
+        
+        .tts-button {
+            background: none;
+            border: none;
+            color: var(--primary-neon);
+            cursor: pointer;
+            font-size: 1.2rem;
+            margin-left: 8px;
+            opacity: 0.7;
+            transition: opacity 0.2s;
+        }
+        .tts-button:hover { opacity: 1; }
+
+        /* --- Main Content (Right Panel) --- */
+        #main-content {
+            flex-grow: 1;
+            padding: 20px;
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+        }
+
+        .simulation-wrapper {
+            width: 100%;
+            height: 100%;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            background: rgba(0,0,0,0.3);
+            overflow: hidden;
+        }
+
+        /* --- Browser Simulation --- */
+        #browser-sim {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+        }
+        .browser-chrome {
+            background: #141a2e;
+            padding: 8px;
+            border-bottom: 1px solid var(--border-color);
+            display: flex;
+            align-items: center;
+            flex-shrink: 0;
+        }
+        .browser-controls {
+            color: #555;
+            margin-right: 10px;
+        }
+        .browser-controls span { margin: 0 2px; }
+        #browser-url-bar {
+            flex-grow: 1;
+            background: rgba(0,0,0,0.5);
+            border: 1px solid var(--border-color);
+            color: var(--accent-neon);
+            padding: 5px 10px;
+            border-radius: 3px;
+            font-size: 0.9rem;
+            overflow-x: auto;
+            white-space: nowrap;
+        }
+        .browser-content-wrapper {
+            flex-grow: 1;
+            display: flex;
+            overflow: hidden;
+        }
+        #browser-content {
+            flex-grow: 1;
+            padding: 20px;
+            overflow-y: auto;
+            position: relative;
+        }
+        #browser-content::-webkit-scrollbar { width: 8px; }
+        #browser-content::-webkit-scrollbar-track { background: transparent; }
+        #browser-content::-webkit-scrollbar-thumb { background: var(--secondary-neon); border-radius: 4px; }
+
+        #devtools-sim {
+            width: 40%;
+            min-width: 250px;
+            border-left: 1px solid var(--border-color);
+            background: #080c18;
+            padding: 10px;
+            font-size: 0.8rem;
+            display: flex;
+            flex-direction: column;
+            flex-shrink: 0;
+        }
+        #devtools-sim h4 {
+            color: var(--secondary-neon);
+            margin-bottom: 10px;
+            border-bottom: 1px solid var(--border-color);
+            padding-bottom: 5px;
+        }
+        #cookie-list { list-style: none; }
+        #cookie-list li {
+            margin-bottom: 5px;
+            padding: 3px;
+            word-wrap: break-word;
+            cursor: pointer;
+            border: 1px solid transparent;
+            transition: all 0.3s ease;
+        }
+        #cookie-list li.selected {
+            background: rgba(255, 0, 255, 0.2);
+        }
+        #cookie-name { font-weight: bold; color: var(--primary-neon); }
+        #cookie-value {
+            color: var(--text-color);
+            display: block;
+            margin-top: 3px;
+            padding: 5px;
+            background: rgba(0,0,0,0.2);
+            border-radius: 3px;
+        }
+        #cookie-editor-wrapper { margin-top: auto; }
+        #cookie-editor {
+            width: 100%;
+            height: 100px;
+            background: rgba(0,0,0,0.3);
+            border: 1px solid var(--border-color);
+            color: var(--text-color);
+            padding: 8px;
+            border-radius: 4px;
+            font-family: var(--font-body);
+            resize: none;
+        }
+        #save-cookie-btn {
+            width: 100%;
+            margin-top: 5px;
+            background: var(--accent-neon);
+            border: none;
+            color: var(--bg-color);
+            padding: 8px;
+            border-radius: 3px;
+            cursor: pointer;
+        }
+        
+        @keyframes glow-animation {
+            0%, 100% {
+                box-shadow: 0 0 5px var(--accent-neon), 0 0 10px var(--accent-neon) inset;
+                border-color: var(--accent-neon);
+            }
+            50% {
+                box-shadow: 0 0 15px var(--accent-neon), 0 0 20px var(--accent-neon) inset;
+                border-color: var(--accent-neon);
+            }
+        }
+        .highlight-target {
+            animation: glow-animation 1.5s infinite;
+            border: 1px dashed var(--accent-neon);
+            border-radius: 4px;
+        }
+
+        /* Simulated Web Page Content */
+        .sim-page-title { font-family: var(--font-title); color: var(--primary-neon); margin-bottom: 20px; }
+        .sim-form-group { margin-bottom: 15px; }
+        .sim-form-group label { display: block; margin-bottom: 5px; }
+        .sim-form-group input {
+            background: rgba(255,255,255,0.1);
+            border: 1px solid var(--border-color);
+            padding: 10px;
+            color: var(--text-color);
+            width: 100%;
+            max-width: 300px;
+            border-radius: 3px;
+        }
+        .sim-btn {
+            background: var(--primary-neon);
+            color: var(--bg-color);
+            border: none;
+            padding: 10px 20px;
+            font-family: var(--font-body);
+            cursor: pointer;
+            border-radius: 3px;
+        }
+        #command-output {
+            white-space: pre-wrap;
+            font-size: 0.9rem;
+            color: var(--accent-neon);
+        }
+        .terminal-prompt { display: flex; margin-top: 10px; }
+        .terminal-prompt span { color: var(--primary-neon); margin-right: 10px; }
+        #command-input {
+            flex-grow: 1;
+            background: transparent;
+            border: none;
+            color: var(--accent-neon);
+            font-family: var(--font-body);
+            outline: none;
+            caret-color: var(--accent-neon);
+        }
+
+
+        /* --- Code Editor Simulation --- */
+        #code-editor-sim {
+            padding: 20px;
+            background: #0c0c1e;
+            height: 100%;
+            overflow-y: auto;
+            font-family: var(--font-body);
+        }
+        #code-editor-sim pre { white-space: pre-wrap; }
+        .code-keyword { color: var(--secondary-neon); }
+        .code-string { color: #9fdfaf; }
+        .code-variable { color: var(--primary-neon); }
+        .code-comment { color: #6c7a8f; }
+        .code-class { color: #ffb86c; }
+
+        /* --- P4im_Glitch Assistant --- */
+        #paim-glitch-assistant {
+            display: flex;
+            align-items: flex-end;
+            transition: all 0.5s ease;
+            margin-bottom: 20px; /* Space between assistant and button */
+        }
+        #paim-glitch-avatar {
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            border: 3px solid var(--accent-neon);
+            box-shadow: 0 0 10px var(--accent-neon);
+            background-size: cover;
+            background-position: center;
+            animation: glitch-pulse 5s infinite;
+            flex-shrink: 0;
+        }
+        @keyframes glitch-pulse {
+            0%, 100% { box-shadow: 0 0 10px var(--accent-neon); }
+            50% { box-shadow: 0 0 20px var(--accent-neon), 0 0 30px var(--accent-neon); }
+        }
+        #paim-glitch-bubble {
+            background: rgba(10, 30, 50, 0.9);
+            border: 1px solid var(--accent-neon);
+            padding: 15px;
+            border-radius: 10px;
+            margin-left: 15px;
+            font-size: 0.9rem;
+            position: relative;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.5);
+        }
+        #paim-glitch-bubble::before {
+            content: '';
+            position: absolute;
+            bottom: 15px;
+            left: -10px;
+            width: 0;
+            height: 0;
+            border-top: 10px solid transparent;
+            border-bottom: 10px solid transparent;
+            border-right: 10px solid var(--accent-neon);
+        }
+
+        /* --- Modals (Language & Victory) --- */
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(10, 15, 30, 0.8);
+            backdrop-filter: blur(5px);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            padding: 1rem;
+        }
+        .modal-content {
+            background: var(--bg-color);
+            border: 2px solid var(--primary-neon);
+            box-shadow: 0 0 25px var(--primary-neon);
+            border-radius: 8px;
+            padding: 40px;
+            text-align: center;
+            width: 100%;
+            max-width: 500px;
+        }
+        .modal-title {
+            font-family: var(--font-title);
+            color: var(--primary-neon);
+            font-size: clamp(1.5rem, 5vw, 2rem);
+            margin-bottom: 20px;
+        }
+        .modal-body {
+            margin-bottom: 30px;
+            line-height: 1.6;
+        }
+        .modal-button {
+            background: transparent;
+            border: 2px solid var(--accent-neon);
+            color: var(--accent-neon);
+            padding: 10px 25px;
+            font-family: var(--font-title);
+            font-size: 1rem;
+            cursor: pointer;
+            margin: 0 10px;
+            transition: all 0.3s ease;
+        }
+        .modal-button:hover {
+            background: var(--accent-neon);
+            color: var(--bg-color);
+            box-shadow: 0 0 15px var(--accent-neon);
+        }
+
+        #victory-modal .modal-title {
+            color: var(--accent-neon);
+            text-shadow: 0 0 10px var(--accent-neon);
+            animation: flicker 1.5s infinite alternate;
+        }
+        @keyframes flicker {
+            0%, 18%, 22%, 25%, 53%, 57%, 100% {
+                text-shadow: 0 0 4px #fff, 0 0 11px #fff, 0 0 19px #fff, 0 0 40px var(--accent-neon), 0 0 80px var(--accent-neon), 0 0 90px var(--accent-neon), 0 0 100px var(--accent-neon), 0 0 150px var(--accent-neon);
+                color: #fff;
+            }
+            20%, 24%, 55% {
+                text-shadow: none;
+                color: var(--accent-neon);
+            }
+        }
+        #final-flag {
+            background: rgba(0,0,0,0.8);
+            padding: 20px;
+            border: 1px dashed var(--accent-neon);
+            color: var(--accent-neon);
+            font-weight: bold;
+            word-wrap: break-word;
+            margin-top: 20px;
+            cursor: pointer;
+        }
+        
+        .hidden { display: none !important; }
+
+        /* --- RESPONSIVE DESIGN --- */
+        @media (max-width: 900px) {
+            #app-container {
+                flex-direction: column;
+                border: none;
+                box-shadow: none;
+            }
+            #sidebar {
+                width: 100%;
+                min-width: unset;
+                max-width: none;
+                height: 55vh; /* More space for instructions on mobile */
+                border-right: none;
+                border-bottom: 2px solid var(--border-color);
+            }
+            #main-content {
+                width: 100%;
+                height: 45vh;
+                padding: 10px;
+            }
+        }
+
+        @media (max-width: 768px) {
+            .browser-content-wrapper {
+                flex-direction: column;
+            }
+            #devtools-sim {
+                width: 100%;
+                height: 45%;
+                min-width: unset;
+                border-left: none;
+                border-top: 1px solid var(--border-color);
+            }
+            #paim-glitch-avatar {
+                width: 60px;
+                height: 60px;
+            }
+            #paim-glitch-bubble {
+                max-width: calc(100vw - 120px);
+                font-size: 0.8rem;
+            }
+        }
+
+    </style>
+</head>
+<body>
+
+    <!-- Language Selector Modal -->
+    <div id="language-selector-modal" class="modal-overlay">
+        <div class="modal-content">
+            <h1 class="modal-title">SELECT LANGUAGE</h1>
+            <p class="modal-body">Choose your preferred language to begin the simulation.</p>
+            <div>
+                <button id="lang-es" class="modal-button">Español</button>
+                <button id="lang-en" class="modal-button">English</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Application -->
+    <div id="app-container" class="hidden">
+        <!-- Left Sidebar -->
+        <aside id="sidebar">
+            <h1 class="sidebar-title" data-i18n="app_title">P4IM Hacking Sim</h1>
+            <div id="progress-indicator" data-i18n-format="progress_indicator" data-i18n-args="currentStep,totalSteps">Step 1/11</div>
+            
+            <h2 id="step-title"></h2>
+            
+            <div id="step-instructions"></div>
+            
+            <!-- Payload Builder (for specific steps) -->
+            <div id="payload-builder" class="hidden">
+                <div class="payload-field">
+                    <label for="payload-logfile" data-i18n="payload_logfile_label">Log File (logFile)</label>
+                    <input type="text" id="payload-logfile" value="shell.php">
+                </div>
+                <div class="payload-field">
+                    <label for="payload-logdata" data-i18n="payload_logdata_label">Log Data (logData)</label>
+                    <input type="text" id="payload-logdata" value="<?php system($_GET['cmd']); ?>">
+                </div>
+                <h3 data-i18n="payload_generated_title">Generated Payload:</h3>
+                <div id="generated-payload"></div>
+            </div>
+            
+            <div id="sidebar-footer">
+                <!-- P4im_Glitch Assistant -->
+                <div id="paim-glitch-assistant" class="hidden">
+                    <div id="paim-glitch-avatar" style="background-image: url('https://i.imgur.com/gO2z3ro.gif');"></div>
+                    <div id="paim-glitch-bubble">
+                        <span id="paim-glitch-text"></span>
+                        <button class="tts-button" id="paim-glitch-tts">▶</button>
+                    </div>
+                </div>
+                <button id="next-step-btn"></button>
+            </div>
+        </aside>
+
+        <!-- Right Content Panel -->
+        <main id="main-content">
+            <!-- Simulation Wrapper -->
+            <div id="simulation-wrapper" class="simulation-wrapper">
+                
+                <!-- Browser Simulation -->
+                <div id="browser-sim" class="hidden">
+                    <div class="browser-chrome">
+                        <div class="browser-controls">
+                            <span>&lt;</span><span>&gt;</span><span>&#x21bb;</span>
+                        </div>
+                        <div id="browser-url-bar"></div>
+                    </div>
+                    <div class="browser-content-wrapper">
+                        <div id="browser-content">
+                            <!-- Simulated page content is injected here -->
+                        </div>
+                        <div id="devtools-sim" class="hidden">
+                            <h4 data-i18n="devtools_title">DEVTOOLS</h4>
+                            <ul id="cookie-list"></ul>
+                            <div id="cookie-editor-wrapper" class="hidden">
+                                <textarea id="cookie-editor"></textarea>
+                                <button id="save-cookie-btn" data-i18n="devtools_save_btn">Save</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Code Editor Simulation -->
+                <div id="code-editor-sim" class="hidden">
+                    <!-- Code content injected here -->
+                </div>
+
+            </div>
+        </main>
+        
+    </div>
+
+    <!-- Victory Modal -->
+    <div id="victory-modal" class="modal-overlay hidden">
+        <div class="modal-content">
+            <h1 class="modal-title" data-i18n="victory_title">ACCESS GRANTED</h1>
+            <p class="modal-body" data-i18n="victory_body">System compromised. You have successfully exploited the insecure deserialization vulnerability. Retrieve your flag below.</p>
+            <div id="final-flag-container">
+                <div id="final-flag" title="Click to copy"></div>
+            </div>
+            <p id="copy-feedback" style="color: var(--accent-neon); margin-top: 10px;"></p>
+        </div>
+    </div>
+
+
+    <script>
+    document.addEventListener('DOMContentLoaded', () => {
+        // --- I18N & TRANSLATIONS ---
+        const translations = {
+            en: {
+                app_title: "P4IM Hacking Sim",
+                progress_indicator: "Step {0}/{1}",
+                next_step: "Next >>",
+                continue: "Continue >>",
+                login: "Login >>",
+                decode: "Decode >>",
+                craft_payload: "Craft Payload >>",
+                inject: "Inject >>",
+                execute: "Execute >>",
+                get_flag: "Get Flag >>",
+                devtools_title: "DEVTOOLS",
+                devtools_save_btn: "Save",
+                payload_logfile_label: "Log File (logFile)",
+                payload_logdata_label: "Log Data (logData)",
+                payload_generated_title: "Generated Payload:",
+                victory_title: "ACCESS GRANTED",
+                victory_body: "System compromised. You have successfully exploited the insecure deserialization vulnerability. Retrieve your flag below.",
+                copy_success: "Flag copied to clipboard!",
+                copy_fail: "Failed to copy flag.",
+                // Step-specific content
+                step_1_title: "Mission Briefing",
+                step_1_instructions: `<p>Welcome, Netrunner. Your target is ChronoCorp's internal network.</p><p>We'll start with a key concept: <strong>Serialization</strong>. Think of it as disassembling a LEGO model (an object) into pieces and instructions (data) to send it. <strong>Deserialization</strong> is reassembling it.</p><p>The danger? If we can alter the instructions, the application might build something... explosive. This is <strong>Insecure Deserialization</strong>.</p>`,
+                step_1_paim: "Ready to dismantle ChronoCorp, piece by piece? Let's begin.",
+                step_2_title: "Target Reconnaissance",
+                step_2_instructions: "<p>Here is the ChronoCorp employee portal. I've procured guest credentials for you: <code>guest / guest</code>.</p><p>Your first task is simple: log in and observe. Every piece of data is a potential clue.</p>",
+                step_2_paim: "Standard entry point. Let's see what's behind the corporate veil.",
+                step_3_title: "Finding the Vector",
+                step_3_instructions: "<p>You're in. This is a standard user preferences page. Seems harmless.</p><p>However, check the <strong>DevTools</strong> panel I've enabled on the right. Applications often store session data in cookies. Look for the <code>user_prefs</code> cookie that has appeared. <strong>Click on it</strong> to analyze it and continue.</p>",
+                step_3_paim: "The most mundane interfaces hide the juiciest secrets. Check those cookies.",
+                step_4_title: "Decoding the Data",
+                step_4_instructions: "<p>The <code>user_prefs</code> cookie contains a Base64 string. This is common for encoding binary or complex data.</p><p>Let's decode it. When you proceed, I will show you the decoded content. See if you can recognize the format.</p>",
+                step_4_paim: "Base64 is just a wrapper. The real message is inside.",
+                step_4_decoded: `<p>Decoded Data:</p><code>O:8:"UserInfo":2:{s:8:"username";s:5:"guest";s:5:"theme";s:4:"dark";}</code><p>This is a <strong>serialized PHP object</strong>. It defines a 'UserInfo' class with two properties. The application trusts this data to rebuild the object. That trust is our weapon.</p>`,
+                step_5_title: "Source Code Leak",
+                step_5_instructions: "<p>My scanners found a code snippet from their backup server—a classic rookie mistake. It's a <code>Logger</code> class.</p><p>Notice the <code>__destruct</code> magic method. It's called automatically when the object is destroyed. It writes data to a file specified by the <code>$logFile</code> property.</p><p>This is our 'POP Gadget'—a piece of existing code we can abuse.</p>",
+                step_5_paim: "They left the blueprints lying around. We'll use their own tools to build our entry.",
+                step_6_title: "Crafting the Malicious Object",
+                step_6_instructions: "<p>We can't use the <code>UserInfo</code> object for anything useful. But what if we sent a serialized <code>Logger</code> object instead?</p><p>The application will blindly deserialize it, creating our gadget. When the script ends, <code>__destruct</code> will trigger, and we can write any file to the server.</p><p>Our goal: write a PHP web shell. Use the payload builder below to define the filename and content for our shell.</p>",
+                step_6_paim: "Time for some creative engineering. We'll swap their LEGO pieces for our own.",
+                step_7_title: "Building the Final Payload",
+                step_7_instructions: "<p>The builder has generated the serialized PHP string for our malicious <code>Logger</code> object.</p><p>The final step is to encode it in Base64, just like the original cookie. When you're ready, I'll perform the encoding, and we can proceed with the injection.</p>",
+                step_7_paim: "The package is ready. Now to wrap it up so the mailman doesn't suspect a thing.",
+                step_8_title: "Injecting the Payload",
+                step_8_instructions: "<p>Here is the final Base64 payload. Go back to the DevTools, select the <code>user_prefs</code> cookie, and replace its value with our new payload.</p><p>Once you save the new cookie value, simply refresh the page (by clicking 'Inject >>'). This will cause the server to deserialize our malicious object and create the shell.</p>",
+                step_8_paim: "Swap the cookie. Refresh the page. Let their own server do the heavy lifting.",
+                step_9_title: "Accessing the Web Shell",
+                step_9_instructions: "<p>The payload has been delivered. If it worked, our web shell now exists at <code>/user/shell.php</code>.</p><p>Navigate to this URL in the simulated browser. The page should appear blank, but don't be fooled. It's waiting for your command.</p>",
+                step_9_paim: "The door is open. It's quiet, but it's there. Time to step inside.",
+                step_10_title: "Remote Code Execution (RCE)",
+                step_10_instructions: "<p>Our shell is active. You can now execute commands.</p><p>Type your command in the terminal prompt below and press <strong>Enter</strong>.</p><p>Let's see what's in the current directory. Execute the command <code>ls -la</code> to list all files.</p>",
+                step_10_paim: "You are now inside their system. Let's look around. 'ls -la' is the 'hello, world' of shell access.",
+                step_11_title: "Capture the Flag",
+                step_11_instructions: "<p>Success! The file listing shows <code>flag.txt</code>. The final step is to read its contents.</p><p>Execute the command <code>cat flag.txt</code> in the terminal to retrieve the flag and complete your mission.</p>",
+                step_11_paim: "There it is. The prize. Go on, claim your victory.",
+            },
+            es: {
+                app_title: "P4IM Sim de Hacking",
+                progress_indicator: "Paso {0}/{1}",
+                next_step: "Siguiente >>",
+                continue: "Continuar >>",
+                login: "Iniciar Sesión >>",
+                decode: "Decodificar >>",
+                craft_payload: "Crear Payload >>",
+                inject: "Inyectar >>",
+                execute: "Ejecutar >>",
+                get_flag: "Obtener Flag >>",
+                devtools_title: "DEVTOOLS",
+                devtools_save_btn: "Guardar",
+                payload_logfile_label: "Archivo de Log (logFile)",
+                payload_logdata_label: "Datos del Log (logData)",
+                payload_generated_title: "Payload Generado:",
+                victory_title: "ACCESO CONCEDIDO",
+                victory_body: "Sistema comprometido. Has explotado con éxito la vulnerabilidad de deserialización insegura. Recupera tu flag a continuación.",
+                copy_success: "¡Flag copiada al portapapeles!",
+                copy_fail: "Fallo al copiar la flag.",
+                // Contenido específico de los pasos
+                step_1_title: "Briefing de la Misión",
+                step_1_instructions: `<p>Bienvenido, Netrunner. Tu objetivo es la red interna de ChronoCorp.</p><p>Comenzaremos con un concepto clave: <strong>Serialización</strong>. Piensa en ello como desmontar un modelo de LEGO (un objeto) en piezas e instrucciones (datos) para enviarlo. La <strong>Deserialización</strong> es volver a montarlo.</p><p>¿El peligro? Si podemos alterar las instrucciones, la aplicación podría construir algo... explosivo. Esto es la <strong>Deserialización Insegura</strong>.</p>`,
+                step_1_paim: "¿Listo para desmantelar ChronoCorp, pieza por pieza? Empecemos.",
+                step_2_title: "Reconocimiento del Objetivo",
+                step_2_instructions: "<p>Aquí está el portal de empleados de ChronoCorp. He conseguido credenciales de invitado para ti: <code>guest / guest</code>.</p><p>Tu primera tarea es simple: inicia sesión y observa. Cada dato es una pista potencial.</p>",
+                step_2_paim: "Punto de entrada estándar. Veamos qué hay detrás del velo corporativo.",
+                step_3_title: "Encontrando el Vector",
+                step_3_instructions: "<p>Estás dentro. Esta es una página de preferencias de usuario. Parece inofensiva.</p><p>He activado el panel <strong>'DEVTOOLS'</strong> a la derecha. Busca la cookie llamada <code>user_prefs</code> que ha aparecido allí. <strong>Haz clic sobre ella</strong> para analizarla y continuar.</p>",
+                step_3_paim: "Las interfaces más mundanas esconden los secretos más jugosos. Revisa esas cookies.",
+                step_4_title: "Decodificando los Datos",
+                step_4_instructions: "<p>La cookie <code>user_prefs</code> contiene una cadena en Base64. Esto es común para codificar datos binarios o complejos.</p><p>Vamos a decodificarla. Cuando procedas, te mostraré el contenido decodificado. A ver si reconoces el formato.</p>",
+                step_4_paim: "Base64 es solo una envoltura. El verdadero mensaje está dentro.",
+                step_4_decoded: `<p>Datos Decodificados:</p><code>O:8:"UserInfo":2:{s:8:"username";s:5:"guest";s:5:"theme";s:4:"dark";}</code><p>Esto es un <strong>objeto PHP serializado</strong>. Define una clase 'UserInfo' con dos propiedades. La aplicación confía en estos datos para reconstruir el objeto. Esa confianza es nuestra arma.</p>`,
+                step_5_title: "Fuga de Código Fuente",
+                step_5_instructions: "<p>Mis escáneres encontraron un fragmento de código de su servidor de respaldo, un error de novato clásico. Es una clase <code>Logger</code>.</p><p>Fíjate en el método mágico <code>__destruct</code>. Se llama automáticamente cuando el objeto se destruye. Escribe datos en un archivo especificado por la propiedad <code>$logFile</code>.</p><p>Este es nuestro 'Gadget POP', una pieza de código existente de la que podemos abusar.</p>",
+                step_5_paim: "Dejaron los planos a la vista. Usaremos sus propias herramientas para construir nuestra entrada.",
+                step_6_title: "Creando el Objeto Malicioso",
+                step_6_instructions: "<p>No podemos usar el objeto <code>UserInfo</code> para nada útil. Pero, ¿y si en su lugar enviamos un objeto <code>Logger</code> serializado?</p><p>La aplicación lo deserializará ciegamente, creando nuestro gadget. Cuando el script termine, <code>__destruct</code> se activará y podremos escribir cualquier archivo en el servidor.</p><p>Nuestro objetivo: escribir una web shell en PHP. Usa el constructor de payloads de abajo para definir el nombre y contenido de nuestra shell.</p>",
+                step_6_paim: "Hora de un poco de ingeniería creativa. Cambiaremos sus piezas de LEGO por las nuestras.",
+                step_7_title: "Construyendo el Payload Final",
+                step_7_instructions: "<p>El constructor ha generado la cadena PHP serializada para nuestro objeto <code>Logger</code> malicioso.</p><p>El último paso es codificarlo en Base64, igual que la cookie original. Cuando estés listo, realizaré la codificación y podremos proceder con la inyección.</p>",
+                step_7_paim: "El paquete está listo. Ahora a envolverlo para que el cartero no sospeche nada.",
+                step_8_title: "Inyectando el Payload",
+                step_8_instructions: "<p>Aquí está el payload final en Base64. Vuelve a las DevTools, selecciona la cookie <code>user_prefs</code> y reemplaza su valor con nuestro nuevo payload.</p><p>Una vez que guardes el nuevo valor de la cookie, simplemente recarga la página (haciendo clic en 'Inyectar >>'). Esto hará que el servidor deserialice nuestro objeto malicioso y cree la shell.</p>",
+                step_8_paim: "Cambia la cookie. Recarga la página. Deja que su propio servidor haga el trabajo pesado.",
+                step_9_title: "Accediendo a la Web Shell",
+                step_9_instructions: "<p>El payload ha sido entregado. Si funcionó, nuestra web shell ahora existe en <code>/user/shell.php</code>.</p><p>Navega a esta URL en el navegador simulado. La página debería aparecer en blanco, pero no te dejes engañar. Está esperando tu comando.</p>",
+                step_9_paim: "La puerta está abierta. Es silenciosa, pero está ahí. Hora de entrar.",
+                step_10_title: "Ejecución Remota de Código (RCE)",
+                step_10_instructions: "<p>Nuestra shell está activa. Ahora puedes ejecutar comandos.</p><p>Escribe tu comando en la terminal de abajo y presiona <strong>Enter</strong>.</p><p>Veamos qué hay en el directorio actual. Ejecuta el comando <code>ls -la</code> para listar todos los archivos.</p>",
+                step_10_paim: "Ahora estás dentro de su sistema. Echemos un vistazo. 'ls -la' es el 'hola, mundo' del acceso por shell.",
+                step_11_title: "Captura la Bandera",
+                step_11_instructions: "<p>¡Éxito! El listado de archivos muestra <code>flag.txt</code>. El último paso es leer su contenido.</p><p>Ejecuta el comando <code>cat flag.txt</code> en la terminal para recuperar la flag y completar tu misión.</p>",
+                step_11_paim: "Ahí está. El premio. Adelante, reclama tu victoria.",
+            }
+        };
+
+        // --- GAME STATE ---
+        const gameState = {
+            lang: 'en',
+            currentStep: 0,
+            totalSteps: 11,
+            finalFlag: "P4I{UEhQX1VOU0VSSUFMSVpFX0lTX0FfUE9QX0NIQUlOX1JFQUNUSU9O}",
+            sim: {
+                browser: {
+                    url: '',
+                    content: '',
+                    cookies: {},
+                    shellCreated: false,
+                },
+                payload: {
+                    logFile: 'shell.php',
+                    logData: "<?php system($_GET['cmd']); ?>",
+                    serialized: '',
+                    base64: ''
+                }
+            }
+        };
+
+        // --- DOM ELEMENTS ---
+        const dom = {
+            appContainer: document.getElementById('app-container'),
+            langModal: document.getElementById('language-selector-modal'),
+            sidebar: {
+                progress: document.getElementById('progress-indicator'),
+                title: document.getElementById('step-title'),
+                instructions: document.getElementById('step-instructions'),
+                nextBtn: document.getElementById('next-step-btn'),
+                payloadBuilder: document.getElementById('payload-builder'),
+                payloadLogFile: document.getElementById('payload-logfile'),
+                payloadLogData: document.getElementById('payload-logdata'),
+                generatedPayload: document.getElementById('generated-payload'),
+            },
+            mainContent: {
+                browserSim: document.getElementById('browser-sim'),
+                browserUrl: document.getElementById('browser-url-bar'),
+                browserContent: document.getElementById('browser-content'),
+                devtools: document.getElementById('devtools-sim'),
+                cookieList: document.getElementById('cookie-list'),
+                cookieEditorWrapper: document.getElementById('cookie-editor-wrapper'),
+                cookieEditor: document.getElementById('cookie-editor'),
+                saveCookieBtn: document.getElementById('save-cookie-btn'),
+                codeEditor: document.getElementById('code-editor-sim'),
+            },
+            assistant: {
+                container: document.getElementById('paim-glitch-assistant'),
+                text: document.getElementById('paim-glitch-text'),
+                ttsBtn: document.getElementById('paim-glitch-tts'),
+            },
+            victoryModal: document.getElementById('victory-modal'),
+            finalFlag: document.getElementById('final-flag'),
+            copyFeedback: document.getElementById('copy-feedback'),
+        };
+
+        // --- I18N/TTS HELPER FUNCTIONS ---
+        const i18n = {
+            t: (key) => translations[gameState.lang][key] || key,
+            format: (key, args) => {
+                let str = i18n.t(key);
+                if (!str) return key;
+                return str.replace(/{(\d+)}/g, (match, number) => 
+                    typeof args[number] != 'undefined' ? args[number] : match
+                );
+            },
+            speak: (text) => {
+                if ('speechSynthesis' in window) {
+                    speechSynthesis.cancel(); // Stop any previous speech
+                    const utterance = new SpeechSynthesisUtterance(text);
+                    utterance.lang = gameState.lang === 'es' ? 'es-ES' : 'en-US';
+                    speechSynthesis.speak(utterance);
+                }
+            },
+            addSpeakButton: (element, text) => {
+                const button = document.createElement('button');
+                button.className = 'tts-button';
+                button.textContent = '▶';
+                button.onclick = (e) => {
+                    e.stopPropagation();
+                    i18n.speak(text);
+                };
+                element.appendChild(button);
+            }
+        };
+
+        // --- RENDER FUNCTIONS ---
+        function renderAllText() {
+            document.querySelectorAll('[data-i18n]').forEach(el => {
+                el.textContent = i18n.t(el.dataset.i18n);
+            });
+            document.querySelectorAll('[data-i18n-format]').forEach(el => {
+                const key = el.dataset.i18nFormat;
+                const args = el.dataset.i18nArgs.split(',').map(arg => {
+                    return arg === 'currentStep' ? gameState.currentStep + 1 :
+                           arg === 'totalSteps' ? gameState.totalSteps :
+                           '';
+                });
+                el.textContent = i18n.format(key, args);
+            });
+        }
+
+        function renderStep() {
+            const step = gameState.currentStep;
+            dom.sidebar.payloadBuilder.classList.add('hidden');
+            dom.mainContent.browserSim.classList.add('hidden');
+            dom.mainContent.codeEditor.classList.add('hidden');
+            dom.mainContent.devtools.classList.add('hidden');
+            dom.mainContent.cookieEditorWrapper.classList.add('hidden');
+            dom.assistant.container.classList.remove('hidden');
+            dom.sidebar.nextBtn.disabled = false;
+            
+            const stepData = getStepData(step);
+
+            // Update sidebar
+            dom.sidebar.title.textContent = stepData.title;
+            dom.sidebar.instructions.innerHTML = stepData.instructions;
+            dom.sidebar.nextBtn.textContent = stepData.btnText;
+            
+            // Add TTS buttons to instructions
+            dom.sidebar.instructions.querySelectorAll('p').forEach(p => {
+                i18n.addSpeakButton(p, p.textContent);
+            });
+
+            // Update assistant
+            dom.assistant.text.textContent = stepData.paimText;
+            dom.assistant.ttsBtn.onclick = () => i18n.speak(stepData.paimText);
+            
+            // Update progress
+            dom.sidebar.progress.textContent = i18n.format('progress_indicator', [step + 1, gameState.totalSteps]);
+
+            // Configure simulation for the step
+            stepData.setupSim();
+        }
+
+        function getStepData(step) {
+            const data = {
+                title: i18n.t(`step_${step + 1}_title`),
+                instructions: i18n.t(`step_${step + 1}_instructions`),
+                paimText: i18n.t(`step_${step + 1}_paim`),
+                btnText: i18n.t('next_step'),
+                setupSim: () => {}
+            };
+
+            switch (step) {
+                case 0: // Briefing
+                    data.btnText = i18n.t('continue');
+                    break;
+                case 1: // Recon
+                    data.btnText = i18n.t('login');
+                    data.setupSim = setupBrowserForLogin;
+                    break;
+                case 2: // Find Vector
+                    data.btnText = i18n.t('continue');
+                    data.setupSim = setupBrowserForPrefs;
+                    dom.sidebar.nextBtn.disabled = true; // Enable on cookie click
+                    break;
+                case 3: // Decode Data
+                    data.btnText = i18n.t('continue');
+                    data.instructions += i18n.t('step_4_decoded');
+                    data.setupSim = () => {
+                        dom.mainContent.browserSim.classList.remove('hidden');
+                        dom.mainContent.devtools.classList.remove('hidden');
+                        renderBrowser();
+                    };
+                    break;
+                case 4: // Source Code
+                    data.btnText = i18n.t('continue');
+                    data.setupSim = setupCodeEditor;
+                    break;
+                case 5: // Craft Object
+                    data.btnText = i18n.t('craft_payload');
+                    data.setupSim = setupPayloadBuilder;
+                    break;
+                case 6: // Build Final Payload
+                    data.btnText = i18n.t('continue');
+                    data.setupSim = setupFinalPayload;
+                    break;
+                case 7: // Inject
+                    data.btnText = i18n.t('inject');
+                    data.setupSim = setupForInjection;
+                    dom.sidebar.nextBtn.disabled = true; // Enable on cookie save
+                    break;
+                case 8: // Access Shell
+                    data.btnText = i18n.t('execute');
+                    data.setupSim = setupForShellAccess;
+                    break;
+                case 9: // RCE
+                    data.btnText = i18n.t('get_flag');
+                    data.setupSim = setupForRCE;
+                    dom.sidebar.nextBtn.disabled = true; // Enable on correct command
+                    break;
+                case 10: // Get Flag
+                    data.btnText = i18n.t('get_flag');
+                    data.setupSim = setupForFlag;
+                    dom.sidebar.nextBtn.disabled = true; // Enable on correct command
+                    break;
+            }
+            return data;
+        }
+
+        // --- SIMULATION SETUP FUNCTIONS ---
+        
+        function setupBrowserForLogin() {
+            dom.mainContent.browserSim.classList.remove('hidden');
+            gameState.sim.browser.url = 'http://chronocorp.local/login';
+            gameState.sim.browser.content = `
+                <h1 class="sim-page-title">ChronoCorp Portal</h1>
+                <div class="sim-form-group">
+                    <label for="user">Username</label>
+                    <input type="text" id="user" value="guest">
+                </div>
+                <div class="sim-form-group">
+                    <label for="pass">Password</label>
+                    <input type="password" id="pass" value="guest">
+                </div>
+            `;
+            renderBrowser();
+        }
+
+        function setupBrowserForPrefs() {
+            dom.mainContent.browserSim.classList.remove('hidden');
+            dom.mainContent.devtools.classList.remove('hidden');
+            gameState.sim.browser.url = 'http://chronocorp.local/user/preferences';
+            gameState.sim.browser.cookies['user_prefs'] = btoa('O:8:"UserInfo":2:{s:8:"username";s:5:"guest";s:5:"theme";s:4:"dark";}');
+            gameState.sim.browser.content = `
+                <h1 class="sim-page-title">User Preferences</h1>
+                <p>Theme: Dark</p>
+                <p>Notifications: Enabled</p>
+            `;
+            renderBrowser();
+            const cookieToHighlight = document.getElementById('cookie-user_prefs');
+            if (cookieToHighlight) {
+                cookieToHighlight.classList.add('highlight-target');
+            }
+        }
+
+        function setupCodeEditor() {
+            dom.mainContent.codeEditor.classList.remove('hidden');
+            dom.mainContent.codeEditor.innerHTML = `
+                <pre><code class="code-comment">// File: /var/www/html/lib/Logger.php
+// Found on insecure backup server...
+</span>
+<span class="code-keyword">class</span> <span class="code-class">Logger</span> {
+    <span class="code-keyword">public</span> <span class="code-variable">$logFile</span>;
+    <span class="code-keyword">public</span> <span class="code-variable">$logData</span>;
+
+    <span class="code-keyword">function</span> <span class="code-class">__construct</span>() {
+        <span class="code-comment">// Default log file</span>
+        <span class="code-variable">$this</span>->logFile = <span class="code-string">'/var/log/app.log'</span>;
+    }
+
+    <span class="code-keyword">function</span> <span class="code-class">__destruct</span>() {
+        <span class="code-comment">// Write to log file when object is destroyed</span>
+        file_put_contents(<span class="code-variable">$this</span>->logFile, <span class="code-variable">$this</span>->logData . <span class="code-string">"\\n"</span>, FILE_APPEND);
+    }
+}</code></pre>
+            `;
+        }
+
+        function setupPayloadBuilder() {
+            dom.sidebar.payloadBuilder.classList.remove('hidden');
+            updateGeneratedPayload();
+        }
+        
+        function updateGeneratedPayload() {
+            const logFile = dom.sidebar.payloadLogFile.value;
+            const logData = dom.sidebar.payloadLogData.value;
+            gameState.sim.payload.logFile = logFile;
+            gameState.sim.payload.logData = logData;
+            
+            const serialized = `O:6:"Logger":2:{s:7:"logFile";s:${logFile.length}:"${logFile}";s:7:"logData";s:${logData.length}:"${logData}";}`;
+            gameState.sim.payload.serialized = serialized;
+            dom.sidebar.generatedPayload.textContent = serialized;
+        }
+
+        function setupFinalPayload() {
+            dom.sidebar.payloadBuilder.classList.remove('hidden');
+            dom.sidebar.payloadLogFile.disabled = true;
+            dom.sidebar.payloadLogData.disabled = true;
+            gameState.sim.payload.base64 = btoa(gameState.sim.payload.serialized);
+            dom.sidebar.generatedPayload.textContent = gameState.sim.payload.base64;
+            dom.sidebar.generatedPayload.classList.add('final');
+        }
+
+        function setupForInjection() {
+            dom.mainContent.browserSim.classList.remove('hidden');
+            dom.mainContent.devtools.classList.remove('hidden');
+            renderBrowser();
+            const cookieItem = document.querySelector('#cookie-list li');
+            if(cookieItem) {
+                cookieItem.click();
+                dom.mainContent.cookieEditor.value = gameState.sim.payload.base64;
+            }
+        }
+
+        function setupForShellAccess() {
+            dom.mainContent.browserSim.classList.remove('hidden');
+            gameState.sim.browser.url = 'http://chronocorp.local/user/shell.php';
+            gameState.sim.browser.content = '';
+            renderBrowser();
+        }
+
+        function setupRceTerminal(checkCommand, successOutput) {
+            dom.mainContent.browserSim.classList.remove('hidden');
+            gameState.sim.browser.url = 'http://chronocorp.local/user/shell.php';
+            gameState.sim.browser.content = `
+                <div id="command-output"></div>
+                <div class="terminal-prompt">
+                    <span>user@chronocorp:~$</span>
+                    <input type="text" id="command-input" autofocus />
+                </div>
+            `;
+            renderBrowser();
+
+            const commandInput = document.getElementById('command-input');
+            const commandOutput = document.getElementById('command-output');
+            
+            commandInput.focus();
+            commandInput.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    const command = commandInput.value.trim();
+                    if (command === checkCommand) {
+                        commandOutput.innerHTML += `<div><span style="color: var(--primary-neon)">user@chronocorp:~$</span> ${command}</div>`;
+                        commandOutput.innerHTML += `<div>${successOutput}</div>`;
+                        dom.sidebar.nextBtn.disabled = false;
+                        commandInput.disabled = true;
+                    } else {
+                        commandOutput.innerHTML += `<div><span style="color: var(--primary-neon)">user@chronocorp:~$</span> ${command}</div>`;
+                        commandOutput.innerHTML += `<div>-bash: command not found: ${command}</div>`;
+                        commandInput.value = '';
+                    }
+                }
+            });
+        }
+
+        function setupForRCE() {
+            const successOutput = `total 8
+drwxr-xr-x 2 www-data www-data 4096 Jul 21 17:55 .
+drwxr-xr-x 5 www-data www-data 4096 Jul 21 17:50 ..
+-rw-r--r-- 1 www-data www-data   27 Jul 21 17:55 flag.txt
+-rw-r--r-- 1 www-data www-data   32 Jul 21 17:55 shell.php`;
+            setupRceTerminal('ls -la', successOutput);
+        }
+        
+        function setupForFlag() {
+            setupRceTerminal('cat flag.txt', gameState.finalFlag);
+        }
+
+        function renderBrowser() {
+            dom.mainContent.browserUrl.textContent = gameState.sim.browser.url;
+            dom.mainContent.browserContent.innerHTML = gameState.sim.browser.content;
+            
+            dom.mainContent.cookieList.innerHTML = '';
+            for (const name in gameState.sim.browser.cookies) {
+                const li = document.createElement('li');
+                li.id = `cookie-${name}`; // Add unique ID for highlighting
+                li.innerHTML = `<span id="cookie-name">${name}</span><span id="cookie-value">${gameState.sim.browser.cookies[name]}</span>`;
+                li.onclick = () => {
+                    li.classList.remove('highlight-target'); // Remove highlight on click
+                    dom.mainContent.cookieEditorWrapper.classList.remove('hidden');
+                    dom.mainContent.cookieEditor.value = gameState.sim.browser.cookies[name];
+                    document.querySelectorAll('#cookie-list li').forEach(el => el.classList.remove('selected'));
+                    li.classList.add('selected');
+                    if (gameState.currentStep === 2) {
+                        dom.sidebar.nextBtn.disabled = false;
+                    }
+                };
+                dom.mainContent.cookieList.appendChild(li);
+            }
+        }
+
+        function showVictory() {
+            dom.victoryModal.classList.remove('hidden');
+            dom.finalFlag.textContent = gameState.finalFlag;
+        }
+
+        // --- EVENT HANDLERS ---
+        function handleNextStep() {
+            // Special logic for last step
+            if (gameState.currentStep === gameState.totalSteps - 1) {
+                showVictory();
+                return;
+            }
+
+            // Injection step logic
+            if (gameState.currentStep === 7) {
+                gameState.sim.browser.shellCreated = true;
+            }
+
+            gameState.currentStep++;
+            renderStep();
+        }
+
+        function init() {
+            // Language selection
+            document.getElementById('lang-es').onclick = () => {
+                gameState.lang = 'es';
+                dom.langModal.classList.add('hidden');
+                dom.appContainer.classList.remove('hidden');
+                renderAllText();
+                renderStep();
+            };
+            document.getElementById('lang-en').onclick = () => {
+                gameState.lang = 'en';
+                dom.langModal.classList.add('hidden');
+                dom.appContainer.classList.remove('hidden');
+                renderAllText();
+                renderStep();
+            };
+
+            // Main button
+            dom.sidebar.nextBtn.addEventListener('click', handleNextStep);
+
+            // Payload builder listeners
+            dom.sidebar.payloadLogFile.addEventListener('input', updateGeneratedPayload);
+            dom.sidebar.payloadLogData.addEventListener('input', updateGeneratedPayload);
+
+            // DevTools cookie save
+            dom.mainContent.saveCookieBtn.addEventListener('click', () => {
+                const selectedCookieEl = document.querySelector('#cookie-list li.selected #cookie-name');
+                if (selectedCookieEl) {
+                    const cookieName = selectedCookieEl.textContent;
+                    gameState.sim.browser.cookies[cookieName] = dom.mainContent.cookieEditor.value;
+                    renderBrowser();
+                    if (gameState.currentStep === 7 && dom.mainContent.cookieEditor.value === gameState.sim.payload.base64) {
+                        dom.sidebar.nextBtn.disabled = false;
+                    }
+                }
+            });
+            
+            // Victory flag copy
+            dom.finalFlag.addEventListener('click', () => {
+                navigator.clipboard.writeText(gameState.finalFlag).then(() => {
+                    dom.copyFeedback.textContent = i18n.t('copy_success');
+                }, () => {
+                    dom.copyFeedback.textContent = i18n.t('copy_fail');
+                });
+            });
+        }
+
+        init();
+    });
+    </script>
+</body>
+</html>
